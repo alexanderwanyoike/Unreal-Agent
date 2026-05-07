@@ -29,6 +29,10 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Model", meta = (DisplayName = "Default Model"))
 	FString DefaultModel = TEXT("gpt-5.1");
 
+	/** Optional OpenAI vector store containing Unreal Engine 4.27 Python API documentation. Leave empty to disable file_search. */
+	UPROPERTY(config, EditAnywhere, Category = "Documentation", meta = (DisplayName = "UE4.27 Python Docs Vector Store ID"))
+	FString PythonDocsVectorStoreId;
+
 	/** Enable Python code execution tool */
 	UPROPERTY(config, EditAnywhere, Category = "Tools", meta = (DisplayName = "Enable Python Execution"))
 	bool bEnablePythonExecution = true;
@@ -99,4 +103,3 @@ public:
 
 	virtual FName GetCategoryName() const override;
 };
-

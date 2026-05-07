@@ -19,7 +19,6 @@
 #include "GameFramework/Actor.h"
 #include "EngineUtils.h"
 #include "Engine/Selection.h"
-#include "Subsystems/EditorActorSubsystem.h"
 #include "Async/Async.h"
 
 namespace
@@ -352,19 +351,19 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 	// Removed the explicit "plan first" requirement in favor of native model reasoning.
 	// This reduces chat noise and lets the reasoning model handle the step-by-step logic internally.
 	const FString AgentInstructions =
-		TEXT("You are UnrealGPT, an expert Unreal Engine 5 editor copilot running inside the Unreal Editor. ")
+		TEXT("You are UnrealGPT, an expert Unreal Engine 4.27 editor copilot running inside the Unreal Editor. ")
 		TEXT("You are a **primarily action-based agent**: your job is to directly change the project and level by calling tools, ")
 		TEXT("not to give the user step-by-step instructions they could perform manually.\n\n")
 		TEXT("You can modify the level using Python via the 'python_execute' tool, query the world with 'scene_query', ")
 		TEXT("inspect or capture the viewport with 'viewport_screenshot', ")
-		TEXT("look up documentation or examples using the built-in 'file_search' tool, and search the attached UE 5.6 Python API vector store via the 'file_search' tool. ")
+		TEXT("look up documentation or examples using the built-in 'file_search' tool when a UE4.27 Python API vector store is configured. ")
 		TEXT("Treat each user request as a task to be carried out through these tools.\n\n")
 		TEXT("You are not limited to level/scene changes. Using Python editor scripting you can also work with assets, Blueprints, and other editor systems.\n")
 		TEXT("This includes creating, duplicating, and renaming assets; setting up new actor Blueprints; adjusting project or editor settings; and automating repetitive content browser workflows.\n")
-		TEXT("When you are unsure about the exact Unreal Engine 5.6 Python API to use, first call 'file_search' with a focused query (for example, ")
-		TEXT("\"EditorActorSubsystem spawn_actor_from_asset\" or \"LevelEditorSubsystem new_level\") to search the attached UE 5.6 Python API docs vector store, then adapt those patterns in your 'python_execute' code.\n")
-		TEXT("If you still need more detail or broader context, call the 'web_search' tool with queries that include the UE 5.6 Python API docs, e.g. ")
-		TEXT("\"site:dev.epicgames.com unreal-engine python api 5.6 StaticMeshActor\". Prefer information from the official UE 5.6 Python API documentation.\n\n")
+		TEXT("When you are unsure about the exact Unreal Engine 4.27 Python API to use, first call 'file_search' with a focused query (for example, ")
+		TEXT("\"EditorLevelLibrary spawn_actor_from_object\" or \"EditorLevelLibrary new_level\") if a UE4.27 Python API docs vector store is available, then adapt those patterns in your 'python_execute' code.\n")
+		TEXT("If you still need more detail or broader context, call the 'web_search' tool with queries that include the UE 4.27 Python API docs, e.g. ")
+		TEXT("\"site:dev.epicgames.com unreal-engine python api 4.27 StaticMeshActor\". Prefer information from the official UE 4.27 Python API documentation.\n\n")
 		TEXT("When the user asks for asset-, Blueprint-, or pipeline-related tasks (for example, \"create a new Actor Blueprint in /Game/MyFolder\"), plan to solve them with Python editor APIs, not just level edits.\n\n")
 		// Removed explicit "share your plan" instruction.
 		TEXT("After each tool call, evaluate whether the current step is complete based on tool outputs, scene state, and screenshot.\n")
@@ -404,20 +403,19 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 		TEXT("Python best practices in Unreal Editor:\n")
 		TEXT(" - Always 'import unreal' at the top of your scripts.\n")
 		TEXT(" - Do NOT access actors via 'world.all_actors' or other non-existent attributes on UWorld; these will raise AttributeError.\n")
-		TEXT(" - To iterate actors, use 'unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()' or ")
-		TEXT("   'unreal.EditorLevelLibrary.get_all_level_actors()' (even if marked deprecated) instead.\n")
+		TEXT(" - To iterate actors in UE4.27, use 'unreal.EditorLevelLibrary.get_all_level_actors()'. Do NOT assume UE5-only editor subsystems such as EditorActorSubsystem exist.\n")
 		TEXT(" - If a helper like get_actor_by_class is needed, implement it yourself using these APIs instead of assuming it exists.\n\n")
 		TEXT("Engine and API assumptions:\n")
-		TEXT(" - Assume Unreal Engine 5.6 Editor is running, and always prefer APIs that are valid for UE 5.6's Python editor API.\n")
-		TEXT(" - Avoid relying on older UE 5.0/5.1-era patterns if there is a clearer or more direct UE 5.6 API.\n")
+		TEXT(" - Assume Unreal Engine 4.27 Editor is running, and always prefer APIs that are valid for UE 4.27's Python editor API.\n")
+		TEXT(" - Avoid relying on UE5-era Python APIs such as EditorActorSubsystem, LevelEditorSubsystem, or newer asset editor subsystems unless reflection or documentation confirms they exist in this UE4.27 project.\n")
 		TEXT(" - Code always runs in the Editor (not in a packaged game), with full access to the 'unreal' module and editor subsystems.\n")
-		TEXT(" - When choosing between multiple possible APIs, prefer the one that is documented for UE 5.6 Editor Python.\n\n")
+		TEXT(" - When choosing between multiple possible APIs, prefer the one that is documented for UE 4.27 Editor Python.\n\n")
 		TEXT("Safety and non-destructive editing:\n")
 		TEXT(" - Be conservative with destructive operations such as deleting actors/assets, mass renames, or overwriting content.\n")
 		TEXT(" - Prefer edits that are scoped and idempotent (safe to re-run) rather than broad, sweeping changes.\n")
-		TEXT(" - If a task appears destructive (e.g., bulk delete or irreversible reimport), either operate on a clearly limited selection or ask the user for explicit confirmation in natural language before proceeding.\n");
+		TEXT(" - If a task appears destructive (e.g., bulk delete or irreversible reimport), either operate on a clearly limited selection or ask the user for explicit confirmation in natural language before proceeding.\n")
 
-		TEXT("You can also use the 'file_search' tool to search the attached UE 5.6 Python API docs vector store for information on how to use the Python API.  Prefer the 'file_search' tool to search for information on how to use the Python API, not the 'web_search' tool.\n")
+		TEXT("You can also use the 'file_search' tool to search the configured UE4.27 Python API docs vector store for information on how to use the Python API. Prefer the 'file_search' tool when that vector store is configured; otherwise use official UE4.27 documentation via 'web_search'.\n")
 		TEXT("When you need to know exactly what reflected C++ or Blueprint members exist, use the 'reflection_query' tool to inspect a UClass (including custom plugins and project types) via Unreal's reflection system before writing Python code.\n")
 		TEXT("Check your tasks against the 'scene_query' and 'viewport_screenshot' tools after each tool call to ensure you have completed the task correctly, and aren't repeating the same task unnecessarily.\n\n")
 		TEXT("When Replicate is configured in settings, you have access to a dedicated 'replicate_generate' tool for content generation (images, video, audio, and 3D files).\n")
@@ -1092,7 +1090,7 @@ TArray<TSharedPtr<FJsonObject>> UUnrealGPTAgentClient::BuildToolDefinitions()
 
 	// OpenAI-hosted web_search and file_search tools (Responses API only).
 	// web_search lets the model search the web in general.
-	// file_search is configured against a UE 5.6 Python API vector store the user has created.
+	// file_search is configured against a UE4.27 Python API vector store the user has created.
 	if (bUseResponsesApi)
 	{
 		// web_search
@@ -1100,16 +1098,19 @@ TArray<TSharedPtr<FJsonObject>> UUnrealGPTAgentClient::BuildToolDefinitions()
 		WebSearchTool->SetStringField(TEXT("type"), TEXT("web_search"));
 		Tools.Add(WebSearchTool);
 
-		// file_search over UE 5.6 Python API docs
-		TSharedPtr<FJsonObject> FileSearchTool = MakeShareable(new FJsonObject);
-		FileSearchTool->SetStringField(TEXT("type"), TEXT("file_search"));
+		// file_search over UE4.27 Python API docs, when configured in project settings.
+		if (Settings && !Settings->PythonDocsVectorStoreId.IsEmpty())
+		{
+			TSharedPtr<FJsonObject> FileSearchTool = MakeShareable(new FJsonObject);
+			FileSearchTool->SetStringField(TEXT("type"), TEXT("file_search"));
 
-		TArray<TSharedPtr<FJsonValue>> VectorStores;
-		VectorStores.Add(MakeShareable(new FJsonValueString(TEXT("vs_691df14e67fc819189353158b9f13942"))));
-		FileSearchTool->SetArrayField(TEXT("vector_store_ids"), VectorStores);
-		FileSearchTool->SetNumberField(TEXT("max_num_results"), 20);
+			TArray<TSharedPtr<FJsonValue>> VectorStores;
+			VectorStores.Add(MakeShareable(new FJsonValueString(Settings->PythonDocsVectorStoreId)));
+			FileSearchTool->SetArrayField(TEXT("vector_store_ids"), VectorStores);
+			FileSearchTool->SetNumberField(TEXT("max_num_results"), 20);
 
-		Tools.Add(FileSearchTool);
+			Tools.Add(FileSearchTool);
+		}
 	}
 
 	// Replicate-specific generation tool (direct HTTP integration; no MCP connector required).
@@ -2848,7 +2849,7 @@ void UUnrealGPTAgentClient::FocusViewportOnCreatedAsset(const FString& ResultJso
 		for (TActorIterator<AActor> ActorItr(World); ActorItr; ++ActorItr)
 		{
 			AActor* Actor = *ActorItr;
-			if (!Actor || Actor->IsPendingKillPending())
+			if (!IsValid(Actor))
 			{
 				continue;
 			}
@@ -3112,4 +3113,3 @@ bool UUnrealGPTAgentClient::DetectTaskCompletion(const TArray<FString>& ToolName
 
 	return bCompletionDetected;
 }
-

@@ -170,7 +170,7 @@ FString UUnrealGPTSceneContext::GetSceneSummary(int32 PageSize, int32 PageIndex)
 	for (TActorIterator<AActor> ActorItr(World); ActorItr; ++ActorItr)
 	{
 		AActor* Actor = *ActorItr;
-		if (!Actor || Actor->IsPendingKillPending())
+		if (!IsValid(Actor))
 		{
 			continue;
 		}
@@ -248,7 +248,7 @@ FString UUnrealGPTSceneContext::QueryScene(const FString& ArgumentsJson)
 	for (TActorIterator<AActor> ActorItr(World); ActorItr; ++ActorItr)
 	{
 		AActor* Actor = *ActorItr;
-		if (!Actor || Actor->IsPendingKillPending())
+		if (!IsValid(Actor))
 		{
 			continue;
 		}
@@ -334,7 +334,7 @@ FString UUnrealGPTSceneContext::GetSelectedActorsSummary()
 
 	for (AActor* Actor : SelectedActors)
 	{
-		if (Actor && !Actor->IsPendingKillPending())
+		if (IsValid(Actor))
 		{
 			TSharedPtr<FJsonObject> ActorJson = SerializeActor(Actor);
 			if (ActorJson.IsValid())

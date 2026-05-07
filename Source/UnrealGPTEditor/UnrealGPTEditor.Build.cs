@@ -45,8 +45,8 @@ public class UnrealGPTEditor : ModuleRules
 				"Json",
 				"JsonUtilities",
 				"PythonScriptPlugin",
-				"EditorSubsystem",
-				"ToolWidgets",
+				"DesktopPlatform",
+				"ImageWrapper",
 				"ApplicationCore",
 				"InputCore",
 				"AudioCapture",
@@ -58,4 +58,3 @@ public class UnrealGPTEditor : ModuleRules
 		);
 	}
 }
-
