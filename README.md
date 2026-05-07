@@ -31,7 +31,7 @@ It runs *inside* the editor as a dockable tab, talks to OpenAI’s GPT models, a
 
 - **Documentation & web tools**
   - Optional `file_search` tool against a configured **UE 4.27 Python API vector store** (OpenAI `file_search`).
-  - `web_search` tool to query web docs (OpenAI Responses tools).
+  - Optional provider-hosted web search for OpenAI, OpenRouter, and Z.ai.
   - Configure your own UE 4.27 Python docs vector store in project settings if you want local API search.
 
 - **Viewport screenshots & visual feedback**
@@ -64,13 +64,13 @@ It runs *inside* the editor as a dockable tab, talks to OpenAI’s GPT models, a
 - **Unreal Engine 4.27.0** (plugin `EngineVersion` is 4.27.0).
 - **Desktop OS**: Developed and tested on Windows; other platforms may work but are not guaranteed.
 - **Internet access** to reach:
-  - OpenAI API endpoint configured in settings (default: `https://api.openai.com/v1/responses`).
+  - The configured LLM provider endpoint.
   - Optional Replicate API endpoint (default: `https://api.replicate.com/v1/predictions`).
-- **OpenAI‑compatible API key** with access to:
-  - Chosen GPT model (default `gpt-5.1`).
-  - `responses` endpoint.
+- **Provider API key** with access to your selected model:
+  - OpenAI Responses API, or
+  - OpenRouter / Z.ai / Gemini OpenAI-compatible Chat Completions.
   - `audio/transcriptions` for Whisper.
-  - `web_search` / `file_search` tools if you plan to use them.
+  - Provider-hosted web search tools if you enable them.
 - **Python editor scripting**:
   - Enable **“Python Editor Script Plugin”** (and any dependent Python plugins) in your project/engine.
   - A working Python environment that Unreal’s Python plugin can use.
@@ -114,23 +114,33 @@ All plugin settings live under:
 Key settings (`UUnrealGPTSettings`):
 
 - **API**
+  - **Provider**
+    - `OpenAI` uses `https://api.openai.com/v1/responses`.
+    - `OpenRouter` uses `https://openrouter.ai/api/v1/chat/completions`.
+    - `Z.ai / GLM` uses `https://api.z.ai/api/paas/v4/chat/completions`.
+    - `Gemini` uses `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`.
+    - `Custom OpenAI-Compatible` uses the configured API endpoint.
   - **Base URL Override**
     - Optional; overrides only the base URL portion of the API endpoint (e.g. point at a proxy or self‑hosted gateway).
   - **API Endpoint**
-    - Default: `https://api.openai.com/v1/responses`.
+    - Used directly for custom providers; named providers use their documented defaults.
+  - **API Key**
+    - Your active provider API key.
+    - Also used for Whisper audio transcription when calling OpenAI-compatible audio endpoints.
 
 - **Documentation**
   - **UE4.27 Python Docs Vector Store ID**
-    - Optional OpenAI vector store ID containing UE 4.27 Python API docs.
-    - Leave empty to disable `file_search`; `web_search` remains available on the Responses API.
-  - **API Key**
-    - Your OpenAI (or compatible) API key.
-    - Used for both chat/responses and Whisper audio transcription.
+    - Optional OpenAI vector store ID containing UE 4.27 Python API docs. This is OpenAI-only.
+    - Leave empty to disable `file_search`.
+  - **Enable Provider Web Search**
+    - Enables documented provider-hosted web search where supported.
+    - OpenAI uses Responses `web_search`; OpenRouter uses `openrouter:web_search`; Z.ai uses its `web_search` tool.
+    - Gemini web search is not enabled in this OpenAI-compatible v1 path.
 
 - **Model**
   - **Default Model**
     - Default: `gpt-5.1`.
-    - Any Responses‑capable model is supported; models with native reasoning (e.g. `gpt-5.*`, `o1`, `o3`) receive additional reasoning configuration automatically.
+    - Use a model name supported by your selected provider.
 
 - **Tools**
   - **Enable Python Execution**
@@ -231,10 +241,10 @@ The plugin configures a set of tools that the model can call autonomously:
     - Functions (parameters, return types, flags).
   - Helps the model write correct Python against Unreal types.
 
-- **`file_search` / `web_search`** (Responses API only)
-  - `file_search` is enabled only when a UE 4.27 Python API vector store ID is configured in settings.
-  - `web_search` allows broader web queries (e.g. docs and examples).
-  - Both are native OpenAI tools invoked via the Responses API.
+- **Provider search tools**
+  - OpenAI `file_search` is enabled only when a UE 4.27 Python API vector store ID is configured.
+  - OpenAI `web_search`, OpenRouter `openrouter:web_search`, and Z.ai `web_search` are enabled by **Enable Provider Web Search**.
+  - Gemini Google Search grounding is a native Gemini API feature and is not exposed in this OpenAI-compatible v1 path.
 
 - **`replicate_generate`** (optional)
   - Available when **Replicate Tool** is enabled and a **Replicate API Token** is set.

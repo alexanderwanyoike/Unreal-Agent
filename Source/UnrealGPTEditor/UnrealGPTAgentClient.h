@@ -99,6 +99,9 @@ private:
 	/** Process standard JSON response from Responses API (non-streaming) */
 	void ProcessResponsesApiResponse(const FString& ResponseContent);
 
+	/** Process standard JSON response from Chat Completions-compatible providers (non-streaming) */
+	void ProcessChatCompletionsResponse(const FString& ResponseContent);
+
 	/** Execute a tool call */
 	FString ExecuteToolCall(const FString& ToolName, const FString& ArgumentsJson);
 
@@ -125,6 +128,15 @@ private:
 
 	/** Check if we're using the Responses API endpoint */
 	bool IsUsingResponsesApi() const;
+
+	/** Check if the selected provider uses OpenAI Responses rather than Chat Completions. */
+	bool IsUsingResponsesMode() const;
+
+	/** Get default API endpoint for the active provider. */
+	FString GetDefaultApiEndpointForProvider() const;
+
+	/** Add provider-specific HTTP headers. */
+	void ApplyProviderHeaders(const TSharedRef<IHttpRequest>& Request) const;
 
 	/** Detect if task completion can be inferred from recent tool results */
 	bool DetectTaskCompletion(const TArray<FString>& ToolNames, const TArray<FString>& ToolResults) const;
@@ -183,4 +195,3 @@ private:
 	/** Cached copy of the last JSON request body, used for safe retry on specific API errors. */
 	FString LastRequestBody;
 };
-

@@ -23,6 +23,60 @@
 
 namespace
 {
+	FString JsonValueToCompactString(const TSharedPtr<FJsonValue>& Value)
+	{
+		if (!Value.IsValid())
+		{
+			return TEXT("{}");
+		}
+
+		if (Value->Type == EJson::String)
+		{
+			return Value->AsString();
+		}
+
+		FString Output;
+		TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Output);
+		if (Value->Type == EJson::Object)
+		{
+			TSharedPtr<FJsonObject> Object = Value->AsObject();
+			if (Object.IsValid())
+			{
+				FJsonSerializer::Serialize(Object.ToSharedRef(), Writer);
+			}
+		}
+		else if (Value->Type == EJson::Array)
+		{
+			FJsonSerializer::Serialize(Value->AsArray(), Writer);
+		}
+		else if (Value->Type == EJson::Boolean)
+		{
+			Output = Value->AsBool() ? TEXT("true") : TEXT("false");
+		}
+		else if (Value->Type == EJson::Number)
+		{
+			Output = FString::SanitizeFloat(Value->AsNumber());
+		}
+		else
+		{
+			Output = TEXT("null");
+		}
+		return Output;
+	}
+
+	FString JsonObjectToCompactString(const TSharedPtr<FJsonObject>& Object)
+	{
+		if (!Object.IsValid())
+		{
+			return TEXT("{}");
+		}
+
+		FString Output;
+		TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Output);
+		FJsonSerializer::Serialize(Object.ToSharedRef(), Writer);
+		return Output;
+	}
+
 	/** Helper: convert an FProperty into a compact JSON description */
 	TSharedPtr<FJsonObject> BuildPropertyJson(FProperty* Property)
 	{
@@ -321,7 +375,7 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 	// Note: Using Responses API (/v1/responses) for better agentic tool calling support
 	TSharedPtr<FJsonObject> RequestJson = MakeShareable(new FJsonObject);
 	RequestJson->SetStringField(TEXT("model"), Settings->DefaultModel);
-	const bool bUseResponsesApi = IsUsingResponsesApi();
+	const bool bUseResponsesApi = IsUsingResponsesMode();
 
 	// Configure reasoning effort if supported (Responses API + gpt-5/o-series models)
 	if (bUseResponsesApi)
@@ -447,8 +501,9 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 
 		UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Set Responses API verbosity to low for concise outputs"));
 	}
-	// Temporarily disable streaming for Responses API until SSE parser fully supports new event schema
-	RequestJson->SetBoolField(TEXT("stream"), !bUseResponsesApi);
+	// Use non-streaming for Responses and provider Chat Completions; it keeps tool calls stable
+	// across OpenRouter, Z.ai, Gemini, and custom OpenAI-compatible gateways.
+	RequestJson->SetBoolField(TEXT("stream"), false);
 	
 	if (bUseResponsesApi)
 	{
@@ -460,6 +515,10 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 			RequestJson->SetStringField(TEXT("previous_response_id"), PreviousResponseId);
 			UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Using previous_response_id: %s"), *PreviousResponseId);
 		}
+	}
+	else
+	{
+		UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Using Chat Completions-compatible provider"));
 	}
 
 	// Build messages array
@@ -650,6 +709,14 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 	}
 	else
 	{
+		if (!bUseResponsesApi)
+		{
+			TSharedPtr<FJsonObject> SystemMsg = MakeShareable(new FJsonObject);
+			SystemMsg->SetStringField(TEXT("role"), TEXT("system"));
+			SystemMsg->SetStringField(TEXT("content"), AgentInstructions);
+			MessagesArray.Add(MakeShareable(new FJsonValueObject(SystemMsg)));
+		}
+
 		for (int32 i = StartIndex; i < HistorySize; ++i)
 		{
 			// Additional bounds check inside loop for extra safety
@@ -720,7 +787,7 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 			else if (Msg.Role == TEXT("assistant") && (Msg.ToolCallIds.Num() > 0 || !Msg.ToolCallsJson.IsEmpty()))
 			{
 				// For Responses API, skip assistant messages with tool_calls - the API maintains tool call state internally
-				if (IsUsingResponsesApi())
+				if (IsUsingResponsesMode())
 				{
 					UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Skipping assistant message with tool_calls for Responses API (state maintained by API)"));
 					continue;
@@ -856,7 +923,7 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 		}
 	}
 
-	const FString ConversationFieldName = IsUsingResponsesApi() ? TEXT("input") : TEXT("messages");
+	const FString ConversationFieldName = bUseResponsesApi ? TEXT("input") : TEXT("messages");
 	
 	// For Responses API, if we have function results, they're already added as input items
 	// Otherwise, add the messages array
@@ -881,6 +948,10 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 	if (ToolsArray.Num() > 0)
 	{
 		RequestJson->SetArrayField(TEXT("tools"), ToolsArray);
+		if (!bUseResponsesApi)
+		{
+			RequestJson->SetStringField(TEXT("tool_choice"), TEXT("auto"));
+		}
 	}
 
 	// Serialize to string
@@ -897,6 +968,7 @@ void UUnrealGPTAgentClient::SendMessage(const FString& UserMessage, const TArray
 	CurrentRequest->SetVerb(TEXT("POST"));
 	CurrentRequest->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	CurrentRequest->SetHeader(TEXT("Authorization"), FString::Printf(TEXT("Bearer %s"), *Settings->ApiKey));
+	ApplyProviderHeaders(CurrentRequest.ToSharedRef());
 	CurrentRequest->SetContentAsString(RequestBody);
 	CurrentRequest->OnProcessRequestComplete().BindUObject(this, &UUnrealGPTAgentClient::OnResponseReceived);
 	
@@ -926,7 +998,7 @@ void UUnrealGPTAgentClient::ClearHistory()
 TArray<TSharedPtr<FJsonObject>> UUnrealGPTAgentClient::BuildToolDefinitions()
 {
 	TArray<TSharedPtr<FJsonObject>> Tools;
-	const bool bUseResponsesApi = IsUsingResponsesApi();
+	const bool bUseResponsesApi = IsUsingResponsesMode();
 
 	auto BuildToolObject = [bUseResponsesApi](const FString& Name, const FString& Description, const TSharedPtr<FJsonObject>& Parameters) -> TSharedPtr<FJsonObject>
 	{
@@ -1088,15 +1160,17 @@ TArray<TSharedPtr<FJsonObject>> UUnrealGPTAgentClient::BuildToolDefinitions()
 			ReflectionParams));
 	}
 
-	// OpenAI-hosted web_search and file_search tools (Responses API only).
-	// web_search lets the model search the web in general.
-	// file_search is configured against a UE4.27 Python API vector store the user has created.
+	// Provider-hosted search tools. OpenAI Responses exposes web_search/file_search.
+	// OpenRouter and Z.ai expose provider-specific web search tools on Chat Completions.
 	if (bUseResponsesApi)
 	{
 		// web_search
-		TSharedPtr<FJsonObject> WebSearchTool = MakeShareable(new FJsonObject);
-		WebSearchTool->SetStringField(TEXT("type"), TEXT("web_search"));
-		Tools.Add(WebSearchTool);
+		if (Settings && Settings->bEnableProviderWebSearch)
+		{
+			TSharedPtr<FJsonObject> WebSearchTool = MakeShareable(new FJsonObject);
+			WebSearchTool->SetStringField(TEXT("type"), TEXT("web_search"));
+			Tools.Add(WebSearchTool);
+		}
 
 		// file_search over UE4.27 Python API docs, when configured in project settings.
 		if (Settings && !Settings->PythonDocsVectorStoreId.IsEmpty())
@@ -1111,6 +1185,26 @@ TArray<TSharedPtr<FJsonObject>> UUnrealGPTAgentClient::BuildToolDefinitions()
 
 			Tools.Add(FileSearchTool);
 		}
+	}
+	else if (Settings && Settings->bEnableProviderWebSearch && Settings->Provider == EUnrealGPTProvider::OpenRouter)
+	{
+		TSharedPtr<FJsonObject> WebSearchTool = MakeShareable(new FJsonObject);
+		WebSearchTool->SetStringField(TEXT("type"), TEXT("openrouter:web_search"));
+		Tools.Add(WebSearchTool);
+	}
+	else if (Settings && Settings->bEnableProviderWebSearch && Settings->Provider == EUnrealGPTProvider::ZAI)
+	{
+		TSharedPtr<FJsonObject> WebSearchTool = MakeShareable(new FJsonObject);
+		WebSearchTool->SetStringField(TEXT("type"), TEXT("web_search"));
+
+		TSharedPtr<FJsonObject> Search = MakeShareable(new FJsonObject);
+		Search->SetStringField(TEXT("search_engine"), TEXT("search-prime"));
+		Search->SetBoolField(TEXT("search_result"), true);
+		Search->SetNumberField(TEXT("count"), 5);
+		Search->SetStringField(TEXT("content_size"), TEXT("medium"));
+		WebSearchTool->SetObjectField(TEXT("web_search"), Search);
+
+		Tools.Add(WebSearchTool);
 	}
 
 	// Replicate-specific generation tool (direct HTTP integration; no MCP connector required).
@@ -1200,7 +1294,7 @@ void UUnrealGPTAgentClient::OnResponseReceived(FHttpRequestPtr Request, FHttpRes
 		// Gracefully handle organizations that are not yet allowed to use reasoning summaries.
 		// In that case, we disable reasoning.summary for this session and let the user continue
 		// using the agent without having to change any settings.
-		if (ResponseCode == 400 && bAllowReasoningSummary && IsUsingResponsesApi())
+		if (ResponseCode == 400 && bAllowReasoningSummary && IsUsingResponsesMode())
 		{
 			TSharedPtr<FJsonObject> ErrorRoot;
 			TSharedRef<TJsonReader<>> ErrorReader = TJsonReaderFactory<>::Create(ErrorBody);
@@ -1245,6 +1339,7 @@ void UUnrealGPTAgentClient::OnResponseReceived(FHttpRequestPtr Request, FHttpRes
 										RetryRequest->SetVerb(TEXT("POST"));
 										RetryRequest->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 										RetryRequest->SetHeader(TEXT("Authorization"), FString::Printf(TEXT("Bearer %s"), *Settings->ApiKey));
+										ApplyProviderHeaders(RetryRequest);
 										RetryRequest->SetContentAsString(NewBody);
 										RetryRequest->OnProcessRequestComplete().BindUObject(this, &UUnrealGPTAgentClient::OnResponseReceived);
 
@@ -1271,13 +1366,13 @@ void UUnrealGPTAgentClient::OnResponseReceived(FHttpRequestPtr Request, FHttpRes
 		UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Response content: %s"), *ResponseContent);
 	}
 
-	if (IsUsingResponsesApi())
+	if (IsUsingResponsesMode())
 	{
 		ProcessResponsesApiResponse(ResponseContent);
 	}
 	else
 	{
-		ProcessStreamingResponse(ResponseContent);
+		ProcessChatCompletionsResponse(ResponseContent);
 	}
 }
 
@@ -1453,6 +1548,184 @@ void UUnrealGPTAgentClient::ProcessStreamingResponse(const FString& ResponseCont
 			}
 		}
 	}
+}
+
+void UUnrealGPTAgentClient::ProcessChatCompletionsResponse(const FString& ResponseContent)
+{
+	TSharedPtr<FJsonObject> RootObject;
+	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(ResponseContent);
+	if (!FJsonSerializer::Deserialize(Reader, RootObject) || !RootObject.IsValid())
+	{
+		UE_LOG(LogTemp, Error, TEXT("UnrealGPT: Failed to parse Chat Completions JSON response"));
+		return;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* ChoicesArray = nullptr;
+	if (!RootObject->TryGetArrayField(TEXT("choices"), ChoicesArray) || !ChoicesArray || ChoicesArray->Num() == 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UnrealGPT: Chat Completions response missing choices array"));
+		return;
+	}
+
+	TSharedPtr<FJsonObject> ChoiceObj = (*ChoicesArray)[0].IsValid() ? (*ChoicesArray)[0]->AsObject() : nullptr;
+	if (!ChoiceObj.IsValid())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UnrealGPT: First Chat Completions choice is not an object"));
+		return;
+	}
+
+	const TSharedPtr<FJsonObject>* MessageObjPtr = nullptr;
+	if (!ChoiceObj->TryGetObjectField(TEXT("message"), MessageObjPtr) || !MessageObjPtr || !(*MessageObjPtr).IsValid())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UnrealGPT: Chat Completions choice missing message object"));
+		return;
+	}
+
+	const TSharedPtr<FJsonObject> MessageObj = *MessageObjPtr;
+	FString AccumulatedText;
+	if (!MessageObj->TryGetStringField(TEXT("content"), AccumulatedText))
+	{
+		const TArray<TSharedPtr<FJsonValue>>* ContentArray = nullptr;
+		if (MessageObj->TryGetArrayField(TEXT("content"), ContentArray) && ContentArray)
+		{
+			for (const TSharedPtr<FJsonValue>& ContentValue : *ContentArray)
+			{
+				if (!ContentValue.IsValid())
+				{
+					continue;
+				}
+
+				if (ContentValue->Type == EJson::String)
+				{
+					AccumulatedText += ContentValue->AsString();
+					continue;
+				}
+
+				TSharedPtr<FJsonObject> ContentObj = ContentValue->AsObject();
+				if (ContentObj.IsValid())
+				{
+					FString TextChunk;
+					if (ContentObj->TryGetStringField(TEXT("text"), TextChunk))
+					{
+						AccumulatedText += TextChunk;
+					}
+				}
+			}
+		}
+	}
+
+	FString ReasoningContent;
+	if (MessageObj->TryGetStringField(TEXT("reasoning_content"), ReasoningContent) && !ReasoningContent.IsEmpty())
+	{
+		OnAgentReasoning.Broadcast(ReasoningContent);
+	}
+
+	TArray<TSharedPtr<FJsonValue>> OutputArray;
+	if (!AccumulatedText.IsEmpty())
+	{
+		TSharedPtr<FJsonObject> MessageOutput = MakeShareable(new FJsonObject);
+		MessageOutput->SetStringField(TEXT("type"), TEXT("message"));
+
+		TArray<TSharedPtr<FJsonValue>> ContentItems;
+		TSharedPtr<FJsonObject> TextItem = MakeShareable(new FJsonObject);
+		TextItem->SetStringField(TEXT("type"), TEXT("output_text"));
+		TextItem->SetStringField(TEXT("text"), AccumulatedText);
+		ContentItems.Add(MakeShareable(new FJsonValueObject(TextItem)));
+		MessageOutput->SetArrayField(TEXT("content"), ContentItems);
+
+		OutputArray.Add(MakeShareable(new FJsonValueObject(MessageOutput)));
+	}
+
+	FString SourcesText;
+	const TArray<TSharedPtr<FJsonValue>>* AnnotationsArray = nullptr;
+	if (MessageObj->TryGetArrayField(TEXT("annotations"), AnnotationsArray) && AnnotationsArray && AnnotationsArray->Num() > 0)
+	{
+		SourcesText += TEXT("\n\nSources:\n");
+		for (const TSharedPtr<FJsonValue>& AnnotationValue : *AnnotationsArray)
+		{
+			SourcesText += TEXT("- ") + JsonValueToCompactString(AnnotationValue) + TEXT("\n");
+		}
+	}
+
+	const TSharedPtr<FJsonObject>* WebSearchObjPtr = nullptr;
+	if (ChoiceObj->TryGetObjectField(TEXT("web_search"), WebSearchObjPtr) && WebSearchObjPtr && (*WebSearchObjPtr).IsValid())
+	{
+		SourcesText += TEXT("\n\nSearch results:\n") + JsonObjectToCompactString(*WebSearchObjPtr);
+	}
+	else if (RootObject->TryGetObjectField(TEXT("web_search"), WebSearchObjPtr) && WebSearchObjPtr && (*WebSearchObjPtr).IsValid())
+	{
+		SourcesText += TEXT("\n\nSearch results:\n") + JsonObjectToCompactString(*WebSearchObjPtr);
+	}
+	else if (MessageObj->TryGetObjectField(TEXT("web_search"), WebSearchObjPtr) && WebSearchObjPtr && (*WebSearchObjPtr).IsValid())
+	{
+		SourcesText += TEXT("\n\nSearch results:\n") + JsonObjectToCompactString(*WebSearchObjPtr);
+	}
+
+	if (!SourcesText.IsEmpty())
+	{
+		TSharedPtr<FJsonObject> SourceOutput = MakeShareable(new FJsonObject);
+		SourceOutput->SetStringField(TEXT("type"), TEXT("message"));
+
+		TArray<TSharedPtr<FJsonValue>> ContentItems;
+		TSharedPtr<FJsonObject> TextItem = MakeShareable(new FJsonObject);
+		TextItem->SetStringField(TEXT("type"), TEXT("output_text"));
+		TextItem->SetStringField(TEXT("text"), SourcesText);
+		ContentItems.Add(MakeShareable(new FJsonValueObject(TextItem)));
+		SourceOutput->SetArrayField(TEXT("content"), ContentItems);
+
+		OutputArray.Add(MakeShareable(new FJsonValueObject(SourceOutput)));
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* ToolCallsArray = nullptr;
+	if (MessageObj->TryGetArrayField(TEXT("tool_calls"), ToolCallsArray) && ToolCallsArray)
+	{
+		for (const TSharedPtr<FJsonValue>& ToolCallValue : *ToolCallsArray)
+		{
+			TSharedPtr<FJsonObject> ToolCallObj = ToolCallValue.IsValid() ? ToolCallValue->AsObject() : nullptr;
+			if (!ToolCallObj.IsValid())
+			{
+				continue;
+			}
+
+			const TSharedPtr<FJsonObject>* FunctionObjPtr = nullptr;
+			if (ToolCallObj->TryGetObjectField(TEXT("function"), FunctionObjPtr) && FunctionObjPtr && (*FunctionObjPtr).IsValid())
+			{
+				FString Name;
+				(*FunctionObjPtr)->TryGetStringField(TEXT("name"), Name);
+				if (Name == TEXT("web_search") || Name == TEXT("file_search") || Name == TEXT("openrouter:web_search"))
+				{
+					UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Ignoring provider server-side search tool call in Chat Completions response: %s"), *Name);
+					continue;
+				}
+
+				TSharedPtr<FJsonObject> FunctionOutput = MakeShareable(new FJsonObject);
+				FunctionOutput->SetStringField(TEXT("type"), TEXT("function_call"));
+
+				FString CallId;
+				if (!ToolCallObj->TryGetStringField(TEXT("id"), CallId))
+				{
+					CallId = FGuid::NewGuid().ToString();
+				}
+				FunctionOutput->SetStringField(TEXT("call_id"), CallId);
+				FunctionOutput->SetStringField(TEXT("name"), Name);
+
+				const TSharedPtr<FJsonValue>* ArgumentsValue = (*FunctionObjPtr)->Values.Find(TEXT("arguments"));
+				FunctionOutput->SetStringField(TEXT("arguments"), ArgumentsValue ? JsonValueToCompactString(*ArgumentsValue) : TEXT("{}"));
+
+				OutputArray.Add(MakeShareable(new FJsonValueObject(FunctionOutput)));
+			}
+		}
+	}
+
+	TSharedPtr<FJsonObject> ResponsesLikeRoot = MakeShareable(new FJsonObject);
+	ResponsesLikeRoot->SetStringField(TEXT("status"), TEXT("completed"));
+	ResponsesLikeRoot->SetArrayField(TEXT("output"), OutputArray);
+
+	FString ResponsesLikeJson;
+	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&ResponsesLikeJson);
+	FJsonSerializer::Serialize(ResponsesLikeRoot.ToSharedRef(), Writer);
+
+	ProcessResponsesApiResponse(ResponsesLikeJson);
 }
 
 void UUnrealGPTAgentClient::ProcessResponsesApiResponse(const FString& ResponseContent)
@@ -2909,9 +3182,23 @@ FString UUnrealGPTAgentClient::GetEffectiveApiUrl() const
 		return TEXT("https://api.openai.com/v1/responses"); // Default fallback
 	}
 	
+	const FString DefaultEndpoint = GetDefaultApiEndpointForProvider();
+
+	if (SafeSettings->Provider != EUnrealGPTProvider::CustomOpenAICompatible && SafeSettings->BaseUrlOverride.IsEmpty())
+	{
+		UE_LOG(LogTemp, Log, TEXT("UnrealGPT: Effective API URL (provider default): %s"), *DefaultEndpoint);
+		return DefaultEndpoint;
+	}
+
 	// Build effective URL based on BaseUrlOverride and ApiEndpoint
 	FString BaseUrl = SafeSettings->BaseUrlOverride;
-	FString ApiEndpoint = SafeSettings->ApiEndpoint;
+	FString ApiEndpoint = SafeSettings->Provider == EUnrealGPTProvider::CustomOpenAICompatible
+		? SafeSettings->ApiEndpoint
+		: DefaultEndpoint;
+	if (ApiEndpoint.IsEmpty() && !DefaultEndpoint.IsEmpty())
+	{
+		ApiEndpoint = DefaultEndpoint;
+	}
 
 	// If no override is set, use ApiEndpoint as-is (caller should provide full URL)
 	if (BaseUrl.IsEmpty())
@@ -2968,6 +3255,57 @@ bool UUnrealGPTAgentClient::IsUsingResponsesApi() const
 {
 	FString ApiUrl = GetEffectiveApiUrl();
 	return ApiUrl.Contains(TEXT("/v1/responses"));
+}
+
+bool UUnrealGPTAgentClient::IsUsingResponsesMode() const
+{
+	UUnrealGPTSettings* SafeSettings = GetMutableDefault<UUnrealGPTSettings>();
+	return SafeSettings && SafeSettings->Provider == EUnrealGPTProvider::OpenAI && IsUsingResponsesApi();
+}
+
+FString UUnrealGPTAgentClient::GetDefaultApiEndpointForProvider() const
+{
+	UUnrealGPTSettings* SafeSettings = GetMutableDefault<UUnrealGPTSettings>();
+	if (!SafeSettings)
+	{
+		return TEXT("https://api.openai.com/v1/responses");
+	}
+
+	switch (SafeSettings->Provider)
+	{
+	case EUnrealGPTProvider::OpenAI:
+		return TEXT("https://api.openai.com/v1/responses");
+	case EUnrealGPTProvider::OpenRouter:
+		return TEXT("https://openrouter.ai/api/v1/chat/completions");
+	case EUnrealGPTProvider::ZAI:
+		return TEXT("https://api.z.ai/api/paas/v4/chat/completions");
+	case EUnrealGPTProvider::Gemini:
+		return TEXT("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+	case EUnrealGPTProvider::CustomOpenAICompatible:
+	default:
+		return SafeSettings->ApiEndpoint.IsEmpty()
+			? TEXT("https://api.openai.com/v1/chat/completions")
+			: SafeSettings->ApiEndpoint;
+	}
+}
+
+void UUnrealGPTAgentClient::ApplyProviderHeaders(const TSharedRef<IHttpRequest>& Request) const
+{
+	UUnrealGPTSettings* SafeSettings = GetMutableDefault<UUnrealGPTSettings>();
+	if (!SafeSettings)
+	{
+		return;
+	}
+
+	if (SafeSettings->Provider == EUnrealGPTProvider::OpenRouter)
+	{
+		Request->SetHeader(TEXT("HTTP-Referer"), TEXT("https://github.com/alexanderwanyoike/Unreal-Agent"));
+		Request->SetHeader(TEXT("X-Title"), TEXT("UnrealGPT"));
+	}
+	else if (SafeSettings->Provider == EUnrealGPTProvider::ZAI)
+	{
+		Request->SetHeader(TEXT("Accept-Language"), TEXT("en-US,en"));
+	}
 }
 
 bool UUnrealGPTAgentClient::DetectTaskCompletion(const TArray<FString>& ToolNames, const TArray<FString>& ToolResults) const
