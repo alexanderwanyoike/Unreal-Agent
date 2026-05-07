@@ -5,7 +5,20 @@
 #include "ToolMenus.h"
 #include "UnrealGPTWidget.h"
 #include "Framework/Docking/TabManager.h"
+
+#if ENGINE_MAJOR_VERSION >= 5
 #include "Styling/AppStyle.h"
+static FName GetUnrealGPTEditorStyleSetName()
+{
+	return FAppStyle::GetAppStyleSetName();
+}
+#else
+#include "EditorStyleSet.h"
+static FName GetUnrealGPTEditorStyleSetName()
+{
+	return FEditorStyle::GetStyleSetName();
+}
+#endif
 
 #define LOCTEXT_NAMESPACE "FUnrealGPTEditorModule"
 
@@ -30,7 +43,7 @@ void FUnrealGPTEditorModule::RegisterMenus()
 		NAME_None,
 		LOCTEXT("UnrealGPTMenuEntryTitle", "UnrealGPT"),
 		LOCTEXT("UnrealGPTMenuEntryTooltip", "Open the UnrealGPT AI Assistant"),
-		FSlateIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.Tabs.Viewports"),
+		FSlateIcon(GetUnrealGPTEditorStyleSetName(), "LevelEditor.Tabs.Viewports"),
 		FUIAction(FExecuteAction::CreateLambda([]()
 		{
 			FGlobalTabmanager::Get()->TryInvokeTab(UnrealGPTTabName);

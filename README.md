@@ -3,7 +3,7 @@
 Unreal Agent is an **AI-powered editor copilot** for Unreal Engine.  
 It runs *inside* the editor as a dockable tab, talks to OpenAI’s GPT models, and can **inspect and modify your project** using Python, scene queries, screenshots, and external tools.
 
-- **Engine**: Unreal Engine 5.6(current)  
+- **Engine**: Unreal Engine 4.27
 - **Type**: Editor + runtime plugin (`UnrealGPTEditor`, `UnrealGPT`)  
 - **Category**: Developer Tools
 
@@ -30,9 +30,9 @@ It runs *inside* the editor as a dockable tab, talks to OpenAI’s GPT models, a
     - `status`, `message`, and rich `details` (e.g. created actor/asset info).
 
 - **Documentation & web tools**
-  - `file_search` tool against a **UE 5.6 Python API vector store** (OpenAI `file_search`).
+  - Optional `file_search` tool against a configured **UE 4.27 Python API vector store** (OpenAI `file_search`).
   - `web_search` tool to query web docs (OpenAI Responses tools).
-  - Local UE 5.6 Python docs shipped in `ue5_python_api_docs*` for reference and indexing.
+  - Configure your own UE 4.27 Python docs vector store in project settings if you want local API search.
 
 - **Viewport screenshots & visual feedback**
   - `viewport_screenshot` tool:
@@ -61,7 +61,7 @@ It runs *inside* the editor as a dockable tab, talks to OpenAI’s GPT models, a
 
 ### Requirements
 
-- **Unreal Engine 5.6.0** (plugin `EngineVersion` is 5.6.0).
+- **Unreal Engine 4.27.0** (plugin `EngineVersion` is 4.27.0).
 - **Desktop OS**: Developed and tested on Windows; other platforms may work but are not guaranteed.
 - **Internet access** to reach:
   - OpenAI API endpoint configured in settings (default: `https://api.openai.com/v1/responses`).
@@ -86,12 +86,12 @@ Optional:
 1. **Copy the plugin into your project**
    - Place this folder as:
      - `YourProject/Plugins/UnrealGPT`  (recommended), or
-     - `<UE_5.6_Install>/Engine/Plugins/Developer/UnrealGPT`  (engine‑wide).
+     - `<UE_4.27_Install>/Engine/Plugins/Developer/UnrealGPT`  (engine‑wide).
 
 2. **Regenerate project files (C++ projects only)**
    - Right‑click your `.uproject` → **Generate Visual Studio project files** (or your IDE of choice).
 
-3. **Open the project in UE5.6**
+3. **Open the project in UE4.27**
    - Launch the editor for your project.
 
 4. **Enable the plugin**
@@ -118,6 +118,11 @@ Key settings (`UUnrealGPTSettings`):
     - Optional; overrides only the base URL portion of the API endpoint (e.g. point at a proxy or self‑hosted gateway).
   - **API Endpoint**
     - Default: `https://api.openai.com/v1/responses`.
+
+- **Documentation**
+  - **UE4.27 Python Docs Vector Store ID**
+    - Optional OpenAI vector store ID containing UE 4.27 Python API docs.
+    - Leave empty to disable `file_search`; `web_search` remains available on the Responses API.
   - **API Key**
     - Your OpenAI (or compatible) API key.
     - Used for both chat/responses and Whisper audio transcription.
@@ -227,7 +232,7 @@ The plugin configures a set of tools that the model can call autonomously:
   - Helps the model write correct Python against Unreal types.
 
 - **`file_search` / `web_search`** (Responses API only)
-  - `file_search` is configured to use a UE 5.6 Python API vector store.
+  - `file_search` is enabled only when a UE 4.27 Python API vector store ID is configured in settings.
   - `web_search` allows broader web queries (e.g. docs and examples).
   - Both are native OpenAI tools invoked via the Responses API.
 
@@ -276,7 +281,7 @@ Each helper:
 - **Let the agent verify its work**:
   - The agent is instructed to use `scene_query` and `viewport_screenshot` after `python_execute` to confirm success.
 - **Use `file_search` for API questions**:
-  - Ask things like *“How do I spawn actors with EditorActorSubsystem in UE 5.6 Python?”* and let the agent call `file_search` first.
+  - Ask things like *“How do I spawn actors with EditorLevelLibrary in UE 4.27 Python?”* and let the agent call `file_search` first.
 - **Keep an eye on Python output**:
   - If something fails, the `python_execute` result JSON (and any tracebacks) are surfaced in the tool result cards.
 
@@ -308,10 +313,8 @@ Each helper:
     - Appropriate **Image/3D/Audio/etc. model IDs** are set.
 
 - **file_search returns errors or no results**
-  - `file_search` is tied to a specific vector store ID in `UnrealGPTAgentClient.cpp`.
-  - If your API key does not have access to that store, you can:
-    - Create your own UE 5.6 Python docs vector store, and
-    - Update the vector store ID in the source code, then rebuild the plugin.
+  - `file_search` is disabled until **UE4.27 Python Docs Vector Store ID** is configured.
+  - Create your own UE 4.27 Python docs vector store, paste its ID into settings, then try again.
 
 ---
 
@@ -334,6 +337,6 @@ Each helper:
 
 - **Author**: TREE Industries  
 - **Plugin Name**: `UnrealGPT`  
-- **Description**: “AI-powered agent assistant for Unreal Engine 5.6 with code execution and computer use capabilities”
+- **Description**: “AI-powered agent assistant for Unreal Engine 4.27 with code execution and editor automation capabilities”
 
 

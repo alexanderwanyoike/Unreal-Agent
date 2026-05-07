@@ -9,7 +9,12 @@
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonReader.h"
+#if ENGINE_MAJOR_VERSION >= 5
 #include "Styling/AppStyle.h"
+#else
+#include "EditorStyleSet.h"
+#define FAppStyle FEditorStyle
+#endif
 #include "Styling/CoreStyle.h"
 #include "Styling/SlateTypes.h"
 #include "UnrealGPTSettings.h"
@@ -1588,12 +1593,20 @@ void SUnrealGPTWidget::HandleToolResult(const FString& ToolCallId, const FString
 				if (ImageWrapper.IsValid() && ImageWrapper->SetCompressed(ImageData.GetData(), ImageData.Num()))
 				{
 					TArray<uint8> UncompressedBGRA;
+#if ENGINE_MAJOR_VERSION >= 5
 					if (ImageWrapper->GetRaw(ERGBFormat::BGRA, 8, UncompressedBGRA))
+#else
+					const TArray<uint8>* RawData = ImageWrapper->GetRaw(ERGBFormat::BGRA, 8);
+					if (RawData)
+#endif
 					{
+#if ENGINE_MAJOR_VERSION < 5
+						UncompressedBGRA = *RawData;
+#endif
 						int32 Width = ImageWrapper->GetWidth();
 						int32 Height = ImageWrapper->GetHeight();
-						
-						// Create texture on game thread using FImageUtils (UE5.6 compatible)
+
+						// Create texture on game thread using FImageUtils.
 						AsyncTask(ENamedThreads::GameThread, [this, Width, Height, UncompressedBGRA]()
 						{
 							// Widget may have been destroyed between scheduling and execution
@@ -1615,8 +1628,8 @@ void SUnrealGPTWidget::HandleToolResult(const FString& ToolCallId, const FString
 								Color.A = UncompressedBGRA[i + 3];
 								ColorData.Add(Color);
 							}
-							
-							// Create texture using FImageUtils (UE5.6 compatible API).
+
+							// Create texture using FImageUtils.
 							// Use the transient package as the outer so the texture is not considered for saving/packaging.
 							FCreateTexture2DParameters TextureParams;
 							UTexture2D* Texture = FImageUtils::CreateTexture2D(
@@ -1821,4 +1834,3 @@ void SUnrealGPTWidget::OnRecordingStopped()
 		VoiceInputButton->Invalidate(EInvalidateWidget::LayoutAndVolatility);
 	}
 }
-

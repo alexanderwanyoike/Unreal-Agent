@@ -32,8 +32,7 @@ public class UnrealGPT : ModuleRules
 			new string[]
 			{
 				"Slate",
-				"SlateCore",
-				"ToolMenus"
+				"SlateCore"
 			}
 		);
 		
