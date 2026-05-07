@@ -5,6 +5,16 @@
 #include "Engine/DeveloperSettings.h"
 #include "UnrealGPTSettings.generated.h"
 
+UENUM()
+enum class EUnrealGPTProvider : uint8
+{
+	OpenAI UMETA(DisplayName = "OpenAI"),
+	OpenRouter UMETA(DisplayName = "OpenRouter"),
+	ZAI UMETA(DisplayName = "Z.ai / GLM"),
+	Gemini UMETA(DisplayName = "Gemini"),
+	CustomOpenAICompatible UMETA(DisplayName = "Custom OpenAI-Compatible")
+};
+
 UCLASS(config = Editor, defaultconfig, meta = (DisplayName = "UnrealGPT"))
 class UNREALGPTEDITOR_API UUnrealGPTSettings : public UDeveloperSettings
 {
@@ -12,6 +22,10 @@ class UNREALGPTEDITOR_API UUnrealGPTSettings : public UDeveloperSettings
 
 public:
 	UUnrealGPTSettings(const FObjectInitializer& ObjectInitializer);
+
+	/** Active LLM provider. OpenAI uses Responses API by default; other providers use Chat Completions. */
+	UPROPERTY(config, EditAnywhere, Category = "API", meta = (DisplayName = "Provider"))
+	EUnrealGPTProvider Provider = EUnrealGPTProvider::OpenAI;
 
 	/** Base URL override (optional). If set, this will override the base URL portion of API Endpoint. Leave empty to use full API Endpoint URL. */
 	UPROPERTY(config, EditAnywhere, Category = "API", meta = (DisplayName = "Base URL Override"))
@@ -32,6 +46,10 @@ public:
 	/** Optional OpenAI vector store containing Unreal Engine 4.27 Python API documentation. Leave empty to disable file_search. */
 	UPROPERTY(config, EditAnywhere, Category = "Documentation", meta = (DisplayName = "UE4.27 Python Docs Vector Store ID"))
 	FString PythonDocsVectorStoreId;
+
+	/** Enable provider-hosted web search where this provider documents support. */
+	UPROPERTY(config, EditAnywhere, Category = "Documentation", meta = (DisplayName = "Enable Provider Web Search"))
+	bool bEnableProviderWebSearch = false;
 
 	/** Enable Python code execution tool */
 	UPROPERTY(config, EditAnywhere, Category = "Tools", meta = (DisplayName = "Enable Python Execution"))
